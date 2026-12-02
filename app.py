@@ -39,7 +39,9 @@ MOJIBAKE = {
 def fix_text(s):
     # Majuscule en début de mot : Ègalement -> Également, Èchantillon -> Échantillon
     s = re.sub(r"(?<![A-Za-zÀ-ÿ])[ÈØ](?=[a-zà-ÿ])", "É", s)
-    return "".join(MOJIBAKE.get(ch, ch) for ch in s)
+    s = "".join(MOJIBAKE.get(ch, ch) for ch in s)
+    # Le « â » de « grisâtre » est parfois perdu à l'extraction
+    return re.sub(r"\bgristre\b", "grisâtre", s)
 
 
 def clean_text(value):
@@ -346,11 +348,7 @@ if camelot is None:
     st.stop()
 
 uploaded_file = st.file_uploader("Importer un PDF", type=["pdf"])
-use_stream = st.checkbox(
-    "Si aucun tableau à traits n'est trouvé, essayer le mode « stream »",
-    value=False,
-    help="Utile pour les tableaux sans traits, mais peut détecter du texte courant comme tableau.",
-)
+use_stream = False  # mode « stream » désactivé : seule la lecture par traits est utilisée
 
 if uploaded_file is not None and st.button("Extraire les tableaux", type="primary"):
     try:
@@ -369,13 +367,8 @@ if uploaded_file is not None and result and st.session_state.get("result_name") 
     if not result["sheets"]:
         st.error("Aucun tableau détecté.")
     else:
-        st.success(f"{len(result['sheets'])} tableau(x) distinct(s) trouvé(s).")
-
-        for sheet_name, final_df, pages, tsv in result["sheets"]:
-            with st.expander(f"{sheet_name} — pages {', '.join(map(str, pages))}", expanded=True):
-                st.dataframe(final_df.astype(str))
-                st.caption("Copier : cliquez sur l'icône en haut à droite du bloc, puis collez dans Excel ou Word.")
-                st.code(tsv, language=None)
+        for _, final_df, _, _ in result["sheets"]:
+            st.dataframe(final_df.astype(str))
 
         base_name = os.path.splitext(uploaded_file.name)[0]
         st.download_button(
