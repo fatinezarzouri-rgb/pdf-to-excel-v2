@@ -159,20 +159,22 @@ def merge_tables(raw_tables):
             continue
 
         if header is not None:
-            # Nouveau tableau : il a son propre en-tête
             header_key = tuple(normalize_text(x) for x in header)
-            key = f"{col_count}_" + "|".join(header_key)
-            current = (key, header_key, header, header_rows)
+            # Même en-tête (et même nombre de colonnes) = même feuille, où qu'il se trouve
+            signature = f"{col_count}_" + "|".join(header_key)
+            key = signature
+            current = (key, signature, header_key, header, header_rows)
         elif current is not None:
             # Pas d'en-tête en haut de page : c'est la suite du dernier tableau de la page précédente
-            key, header_key, header, header_rows = current
+            key, _, header_key, header, header_rows = current
         else:
             # Premier morceau du PDF sans en-tête : en-tête générique
             header_key = tuple(f"col_{i}" for i in range(col_count))
             header = tuple(f"Colonne_{i + 1}" for i in range(col_count))
             header_rows = []
-            key = f"{col_count}_" + "|".join(header_key)
-            current = (key, header_key, header, header_rows)
+            signature = f"{col_count}_" + "|".join(header_key)
+            key = signature
+            current = (key, signature, header_key, header, header_rows)
 
         if key not in groups:
             groups[key] = {
