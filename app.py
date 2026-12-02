@@ -28,10 +28,25 @@ st.title("📄 PDF vers Excel")
 # --------------------------------------------------------------------------- #
 # Nettoyage et détection d'en-têtes
 # --------------------------------------------------------------------------- #
+# Caractères mal décodés par la couche texte de ce type de PDF (police sans encodage Unicode).
+# Relevés sur les fichiers Labotest : KÈnitra -> Kénitra, GrËs -> Grès, altÈrÈ -> altéré, etc.
+MOJIBAKE = {
+    "È": "é", "Ë": "è", "Í": "ê", "‡": "à", "‚": "â",
+    "Ø": "é", "Ł": "è",  # forme Excel de È et Ë
+}
+
+
+def fix_text(s):
+    # Majuscule en début de mot : Ègalement -> Également, Èchantillon -> Échantillon
+    s = re.sub(r"(?<![A-Za-zÀ-ÿ])[ÈØ](?=[a-zà-ÿ])", "É", s)
+    return "".join(MOJIBAKE.get(ch, ch) for ch in s)
+
+
 def clean_text(value):
     if value is None:
         return ""
-    return re.sub(r"\s+", " ", str(value).replace("\n", " ")).strip()
+    text = re.sub(r"\s+", " ", str(value).replace("\n", " ")).strip()
+    return fix_text(text)
 
 
 def clean_dataframe(df):
@@ -94,7 +109,8 @@ def extract_tables(pdf_path, use_stream_fallback=False):
         result = []
         for table in tables:
             df = clean_dataframe(table.df)
-            if df.empty:
+            # Un tableau d'une seule ligne est une bannière de page (Labotest, maître d'ouvrage...)
+            if df.empty or df.shape[0] < 2:
                 continue
             result.append({
                 "df": df,
@@ -103,6 +119,12 @@ def extract_tables(pdf_path, use_stream_fallback=False):
         if result:
             return result
     return []
+
+
+def has_content(df):
+    return not df.empty and any(
+        clean_text(x) for row in df.values.tolist() for x in row
+    )
 
 
 def split_header_and_data(df):
@@ -129,6 +151,10 @@ def merge_tables(raw_tables):
         df = item["df"]
         header, data, header_rows = split_header_and_data(df)
         col_count = df.shape[1]
+
+        # Un morceau qui ne contient que l'en-tête n'est pas un tableau : on l'ignore.
+        if not has_content(data):
+            continue
 
         if header is not None:
             header_key = tuple(normalize_text(x) for x in header)
@@ -256,14 +282,19 @@ def style_sheet(ws, header_row_count):
         ws.column_dimensions[letter].width = min(max(longest + 2, 12), 40)
 
 
-def header_rows_for(table, final_df):
-    """En-tête réel si détecté ; sinon les noms de colonnes sur une ligne."""
-    rows = [list(r) for r in table["header_rows"]]
-    return rows if rows else [list(final_df.columns)]
+def header_rows_for(table):
+    """Seuls les en-têtes réellement détectés sont écrits ; pas de ligne d'en-tête inventée."""
+    return [list(r) for r in table["header_rows"]]
+
+
+def to_tsv(header_rows, final_df):
+    """Texte copiable (séparateur tabulation) : en-tête détecté + données, sans valeurs inventées."""
+    rows = [list(r) for r in header_rows] + final_df.values.tolist()
+    return pd.DataFrame(rows).to_csv(sep="\t", header=False, index=False)
 
 
 def write_sheet(writer, sheet_name, table, final_df):
-    header_rows = header_rows_for(table, final_df)
+    header_rows = header_rows_for(table)
     n = len(header_rows)
 
     # Les données commencent après les lignes d'en-tête : rien n'est écrasé.
@@ -300,7 +331,8 @@ def build_workbook(pdf_bytes, use_stream_fallback=False):
             final_df = build_final_dataframe(table)
             sheet_name = f"Tableau_{i}"[:31]
             write_sheet(writer, sheet_name, table, final_df)
-            sheets.append((sheet_name, final_df, sorted(set(table["pages"]))))
+            tsv = to_tsv(header_rows_for(table), final_df)
+            sheets.append((sheet_name, final_df, sorted(set(table["pages"])), tsv))
 
     return {"excel": output.getvalue(), "sheets": sheets}
 
@@ -339,9 +371,11 @@ if uploaded_file is not None and result and st.session_state.get("result_name") 
     else:
         st.success(f"{len(result['sheets'])} tableau(x) distinct(s) trouvé(s).")
 
-        for sheet_name, final_df, pages in result["sheets"]:
+        for sheet_name, final_df, pages, tsv in result["sheets"]:
             with st.expander(f"{sheet_name} — pages {', '.join(map(str, pages))}", expanded=True):
                 st.dataframe(final_df.astype(str))
+                st.caption("Copier : cliquez sur l'icône en haut à droite du bloc, puis collez dans Excel ou Word.")
+                st.code(tsv, language=None)
 
         base_name = os.path.splitext(uploaded_file.name)[0]
         st.download_button(
