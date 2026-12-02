@@ -377,3 +377,4 @@ if uploaded_file is not None and result and st.session_state.get("result_name") 
             file_name=f"{base_name}_tableaux.xlsx",
             mime=EXCEL_MIME,
         )
+
