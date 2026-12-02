@@ -147,7 +147,7 @@ def split_header_and_data(df):
 def merge_tables(raw_tables):
     """Regroupe les tableaux de même largeur et de même en-tête (suites de pages)."""
     groups = {}
-    last_header_by_cols = {}
+    current = None  # dernier tableau avec en-tête, parcouru page par page
 
     for item in raw_tables:
         df = item["df"]
@@ -159,20 +159,21 @@ def merge_tables(raw_tables):
             continue
 
         if header is not None:
+            # Nouveau tableau : il a son propre en-tête
             header_key = tuple(normalize_text(x) for x in header)
-            last_header_by_cols[col_count] = (header_key, header, header_rows)
+            key = f"{col_count}_" + "|".join(header_key)
+            current = (key, header_key, header, header_rows)
+        elif current is not None:
+            # Pas d'en-tête en haut de page : c'est la suite du dernier tableau de la page précédente
+            key, header_key, header, header_rows = current
         else:
-            # Tableau sans en-tête : on reprend le dernier en-tête vu avec la même largeur
-            header_key, header, header_rows = last_header_by_cols.get(
-                col_count,
-                (
-                    tuple(f"col_{i}" for i in range(col_count)),
-                    tuple(f"Colonne_{i + 1}" for i in range(col_count)),
-                    [],
-                ),
-            )
+            # Premier morceau du PDF sans en-tête : en-tête générique
+            header_key = tuple(f"col_{i}" for i in range(col_count))
+            header = tuple(f"Colonne_{i + 1}" for i in range(col_count))
+            header_rows = []
+            key = f"{col_count}_" + "|".join(header_key)
+            current = (key, header_key, header, header_rows)
 
-        key = f"{col_count}_" + "|".join(header_key)
         if key not in groups:
             groups[key] = {
                 "header_key": header_key,
@@ -377,4 +378,3 @@ if uploaded_file is not None and result and st.session_state.get("result_name") 
             file_name=f"{base_name}_tableaux.xlsx",
             mime=EXCEL_MIME,
         )
-
